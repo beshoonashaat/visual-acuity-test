@@ -1,0 +1,1035 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Basic Vision Screening Test - AI Distance Calibration</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & Optotype Monospace -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Roboto+Mono:wght@700&display=swap" rel="stylesheet">
+  
+  <!-- MediaPipe Camera Utils & FaceMesh -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+
+  <style>
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    .optotype-font {
+      font-family: 'Roboto Mono', monospace, sans-serif;
+      line-height: 1;
+      user-select: none;
+    }
+    /* Circular Gauge transition */
+    .gauge-circle {
+      transition: stroke-dashoffset 0.15s ease-out, stroke 0.2s ease;
+      transform: rotate(-90deg);
+      transform-origin: 50% 50%;
+    }
+    /* Mirror video feed for intuitive user movement */
+    .mirror-video {
+      transform: scaleX(-1);
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col justify-between selection:bg-sky-100 selection:text-sky-900">
+
+  <!-- Header / Navigation Bar -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+    <div class="max-w-4xl mx-auto px-4 h-16 flex items-center justify-between">
+      <div class="flex items-center space-x-3">
+        <div class="w-10 h-10 rounded-xl bg-sky-500 text-white flex items-center justify-center font-bold text-xl shadow-md shadow-sky-100">
+          <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-bold text-slate-900 leading-tight">Basic Vision Screening</h1>
+          <p class="text-xs text-slate-500 font-medium">AI 2-Meter Real-Time Distance Calibration</p>
+        </div>
+      </div>
+
+      <!-- Distance Calibration Status Tag -->
+      <div id="header-status-pill" class="flex items-center gap-1.5 px-3 py-1 bg-slate-100 text-slate-700 border border-slate-200 rounded-full text-xs font-semibold">
+        <span class="w-2 h-2 rounded-full bg-slate-400" id="header-dot"></span>
+        <span id="header-distance-text">Target: 2.00 Meters</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Interactive Floating PIP Webcam during active test -->
+  <div id="floating-pip-container" class="hidden fixed top-20 right-4 z-40 bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-2xl shadow-xl p-2.5 transition-all duration-300 w-44 sm:w-52">
+    <div class="flex items-center justify-between pb-1.5 px-1 border-b border-slate-100 text-[11px] font-semibold text-slate-600">
+      <span class="flex items-center gap-1.5">
+        <span id="pip-status-dot" class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+        Distance Monitor
+      </span>
+      <span id="pip-distance-val" class="text-slate-800 font-bold">200 cm</span>
+    </div>
+    
+    <div class="relative mt-1.5 rounded-xl overflow-hidden bg-slate-950 aspect-[4/3] border border-slate-200 shadow-inner">
+      <video id="pip-video-preview" autoplay playsinline muted class="mirror-video w-full h-full object-cover"></video>
+      <div id="pip-guidance-badge" class="absolute bottom-1 inset-x-1 text-center py-0.5 rounded text-[10px] font-bold text-white bg-emerald-600/90 backdrop-blur-xs">
+        2.0m Aligned
+      </div>
+    </div>
+  </div>
+
+  <!-- Real-time Distance Deviation Warning Modal (when stepping out of 2m range during test) -->
+  <div id="test-pause-overlay" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-md w-full p-6 sm:p-8 text-center space-y-5 shadow-2xl border border-slate-100">
+      <div id="pause-icon-container" class="w-16 h-16 rounded-2xl bg-amber-100 text-amber-600 mx-auto flex items-center justify-center">
+        <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
+        </svg>
+      </div>
+
+      <div class="space-y-2">
+        <h3 id="pause-title" class="text-xl font-bold text-slate-900">Distance Calibration Lost</h3>
+        <p id="pause-message" class="text-sm font-semibold text-rose-600">Please step back. You are too close to the screen.</p>
+        <p class="text-xs text-slate-500">The exam is paused to ensure clinical distance accuracy.</p>
+      </div>
+
+      <!-- Distance Meter Bar in Modal -->
+      <div class="bg-slate-50 rounded-2xl p-4 border border-slate-200 space-y-2">
+        <div class="flex justify-between text-xs font-bold text-slate-600">
+          <span>Current Distance:</span>
+          <span id="pause-distance-display" class="text-base font-extrabold text-slate-900">145 cm</span>
+        </div>
+        <div class="w-full h-3 bg-slate-200 rounded-full overflow-hidden">
+          <div id="pause-bar" class="h-full bg-rose-500 transition-all duration-200" style="width: 50%;"></div>
+        </div>
+        <p class="text-[11px] text-slate-500">Maintain between <strong>180 cm and 220 cm</strong> (2 meters) to automatically resume.</p>
+      </div>
+
+      <button onclick="bypassPauseModal()" class="text-xs text-slate-400 hover:text-slate-600 font-medium underline underline-offset-4">
+        Resume exam anyway without webcam restriction
+      </button>
+    </div>
+  </div>
+
+  <!-- Main Content Area -->
+  <main class="flex-grow max-w-4xl w-full mx-auto p-4 sm:p-6 flex flex-col justify-center">
+
+    <!-- SCREEN 1: WELCOME & WEBCAM CALIBRATION -->
+    <section id="welcome-screen" class="space-y-6">
+      
+      <!-- Prominent Medical Disclaimer -->
+      <div class="bg-amber-50 border-l-4 border-amber-500 p-4 sm:p-5 rounded-r-xl shadow-sm">
+        <div class="flex items-start gap-3">
+          <div class="text-amber-600 mt-0.5 flex-shrink-0">
+            <svg class="w-6 h-6" fill="currentColor" viewBox="0 0 20 20">
+              <path fill-rule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clip-rule="evenodd"/>
+            </svg>
+          </div>
+          <div>
+            <h2 class="text-sm font-bold text-amber-900 uppercase tracking-wide">Medical Disclaimer</h2>
+            <p class="text-sm text-amber-800 mt-1 font-medium leading-relaxed">
+              This test is for basic screening purposes only and does not replace a comprehensive eye exam or a prescription from a qualified eye doctor.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Main Setup Card -->
+      <div class="bg-white border border-slate-200 rounded-3xl shadow-sm p-6 sm:p-8 space-y-6">
+        
+        <div class="text-center max-w-xl mx-auto space-y-2">
+          <span class="inline-block px-3 py-1 bg-sky-100 text-sky-800 font-semibold text-xs rounded-full">Interactive Acuity Assessment</span>
+          <h2 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Basic Vision Screening Test</h2>
+          <p class="text-slate-600 text-sm">
+            Calibrate your viewing distance using your camera to ensure accurate clinical results at <strong>exactly 2 meters</strong>.
+          </p>
+        </div>
+
+        <!-- CAMERA CALIBRATION STAGE -->
+        <div class="bg-slate-50 border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200/80 pb-3">
+            <div>
+              <h3 class="font-bold text-slate-900 text-base flex items-center gap-2">
+                <span class="w-6 h-6 rounded-full bg-sky-600 text-white text-xs flex items-center justify-center font-bold">1</span>
+                Webcam Distance Calibration
+              </h3>
+              <p class="text-xs text-slate-500 mt-0.5">Face the camera and position yourself until the indicator turns green.</p>
+            </div>
+            
+            <button id="btn-camera-toggle" onclick="toggleCamera()" class="px-4 py-2 bg-sky-600 hover:bg-sky-700 active:bg-sky-800 text-white rounded-xl text-xs font-semibold shadow-sm transition flex items-center justify-center gap-1.5 self-start sm:self-auto">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/>
+              </svg>
+              <span id="camera-btn-text">Enable Camera</span>
+            </button>
+          </div>
+
+          <!-- Camera Stream and Circular Calibration Ring -->
+          <div class="relative flex flex-col items-center justify-center">
+            
+            <!-- Video & Gauge Container -->
+            <div class="relative w-64 h-64 sm:w-72 sm:h-72 flex items-center justify-center">
+              
+              <!-- Circular Progress SVG Ring -->
+              <svg class="absolute inset-0 w-full h-full z-10 pointer-events-none" viewBox="0 0 100 100">
+                <circle cx="50" cy="50" r="46" fill="transparent" stroke="#e2e8f0" stroke-width="4.5" />
+                <circle id="calibration-gauge-circle" class="gauge-circle" cx="50" cy="50" r="46" fill="transparent" stroke="#10b981" stroke-width="5" stroke-dasharray="289" stroke-dashoffset="289" stroke-linecap="round" />
+              </svg>
+
+              <!-- Video Container (Circular) -->
+              <div class="w-56 h-56 sm:w-64 sm:h-64 rounded-full overflow-hidden bg-slate-900 border-4 border-white shadow-xl relative flex items-center justify-center">
+                
+                <!-- Initial State Placeholder -->
+                <div id="camera-placeholder" class="text-center p-4 text-slate-400 space-y-2">
+                  <svg class="w-12 h-12 mx-auto text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/>
+                  </svg>
+                  <p class="text-xs font-semibold text-slate-300">Camera is not active</p>
+                  <p class="text-[11px] text-slate-400">Click "Enable Camera" above to begin 2m auto-calibration</p>
+                </div>
+
+                <!-- Loading State Spinner -->
+                <div id="camera-loading" class="hidden absolute inset-0 bg-slate-900/90 flex flex-col items-center justify-center p-4 text-white space-y-3 z-10">
+                  <div class="w-8 h-8 border-3 border-sky-400 border-t-transparent rounded-full animate-spin"></div>
+                  <p class="text-xs font-semibold tracking-wide">Starting AI Vision Engine...</p>
+                </div>
+
+                <!-- Live Video Element -->
+                <video id="webcam-feed" autoplay playsinline muted class="mirror-video hidden w-full h-full object-cover"></video>
+
+                <!-- Status Overlay on Video -->
+                <div id="video-center-indicator" class="hidden absolute inset-0 bg-slate-900/20 backdrop-blur-[1px] flex flex-col items-center justify-center p-2 text-center pointer-events-none">
+                  <span id="center-tag-distance" class="text-3xl font-black text-white drop-shadow-md">-- cm</span>
+                  <span id="center-tag-status" class="mt-1 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider text-white shadow-md bg-slate-800">
+                    Detecting Face...
+                  </span>
+                </div>
+
+              </div>
+
+            </div>
+
+            <!-- Dynamic Feedback Guide Under Camera -->
+            <div class="mt-4 text-center max-w-sm space-y-1">
+              <div id="calibration-feedback-title" class="text-sm font-extrabold text-slate-700">
+                Camera inactive
+              </div>
+              <p id="calibration-feedback-desc" class="text-xs text-slate-500 font-medium">
+                Enable your camera to automatically detect when you reach the required 2-meter mark.
+              </p>
+            </div>
+
+            <!-- Hold Timer Status Banner -->
+            <div id="hold-timer-container" class="mt-2 hidden">
+              <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-bold border border-emerald-200">
+                <span class="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span>
+                <span>Hold steady for 2 seconds: <strong id="hold-seconds-text">0.0s / 2.0s</strong></span>
+              </div>
+            </div>
+
+          </div>
+
+          <!-- Bypass Option if no camera / denied -->
+          <div class="text-center pt-1 border-t border-slate-200/60">
+            <button onclick="skipCalibration()" class="text-xs text-slate-400 hover:text-sky-600 font-medium transition">
+              Don't have a webcam? Click here to calibrate manually at 2 meters.
+            </button>
+          </div>
+        </div>
+
+        <!-- 3-Step Setup Instructions -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1">
+          <div class="bg-slate-50 border border-slate-200/80 rounded-xl p-4 flex flex-col items-center text-center">
+            <div class="w-8 h-8 rounded-full bg-sky-100 text-sky-600 flex items-center justify-center font-bold mb-2 text-xs">A</div>
+            <h4 class="font-semibold text-slate-800 text-xs">Standard Distance</h4>
+            <p class="text-[11px] text-slate-500 mt-0.5">Stay at 2 meters (6.5 ft) at eye level. The camera continuously verifies your distance.</p>
+          </div>
+
+          <div class="bg-slate-50 border border-slate-200/80 rounded-xl p-4 flex flex-col items-center text-center">
+            <div class="w-8 h-8 rounded-full bg-sky-100 text-sky-600 flex items-center justify-center font-bold mb-2 text-xs">B</div>
+            <h4 class="font-semibold text-slate-800 text-xs">Occlude One Eye</h4>
+            <p class="text-[11px] text-slate-500 mt-0.5">Gently cover one eye without pressing. Wear your normal distance eyeglasses or contact lenses.</p>
+          </div>
+
+          <div class="bg-slate-50 border border-slate-200/80 rounded-xl p-4 flex flex-col items-center text-center">
+            <div class="w-8 h-8 rounded-full bg-sky-100 text-sky-600 flex items-center justify-center font-bold mb-2 text-xs">C</div>
+            <h4 class="font-semibold text-slate-800 text-xs">Input Responses</h4>
+            <p class="text-[11px] text-slate-500 mt-0.5">Tap on-screen letter buttons or press your keyboard keys. Two misses on any level ends the test.</p>
+          </div>
+        </div>
+
+        <!-- Eye Selection -->
+        <div class="pt-2 border-t border-slate-100 flex flex-col items-center space-y-3">
+          <label class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Select eye to test first:</label>
+          <div class="inline-flex rounded-xl p-1 bg-slate-100 border border-slate-200">
+            <button id="select-right-eye" onclick="setEye('Right Eye')" class="px-5 py-2 text-sm font-semibold rounded-lg transition-all bg-white text-sky-700 shadow-sm">
+              Right Eye (OD)
+            </button>
+            <button id="select-left-eye" onclick="setEye('Left Eye')" class="px-5 py-2 text-sm font-semibold rounded-lg transition-all text-slate-600 hover:text-slate-900">
+              Left Eye (OS)
+            </button>
+          </div>
+        </div>
+
+        <!-- Start Test Button (Disabled until calibrated) -->
+        <div class="text-center pt-2">
+          <button id="btn-start-test" onclick="startTest()" disabled class="w-full sm:w-auto px-10 py-3.5 bg-slate-200 text-slate-400 cursor-not-allowed font-semibold text-base rounded-xl transition duration-200 shadow-none">
+            Calibrate 2-Meter Distance to Unlock
+          </button>
+        </div>
+
+      </div>
+    </section>
+
+
+    <!-- SCREEN 2: ACTIVE TEST MECHANISM -->
+    <section id="test-screen" class="hidden space-y-4">
+      
+      <!-- Status Topbar -->
+      <div class="bg-white border border-slate-200 rounded-xl px-4 py-3 flex items-center justify-between text-xs sm:text-sm font-medium shadow-sm">
+        <div class="flex items-center gap-2">
+          <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
+          <span id="current-eye-label" class="font-bold text-slate-800">Testing: Right Eye</span>
+        </div>
+        <div class="flex items-center gap-4 text-slate-500">
+          <div>Level: <span id="level-indicator" class="font-bold text-slate-800">1 / 8</span></div>
+          <div class="flex items-center gap-1.5">
+            <span>Mistakes:</span>
+            <div id="mistake-dots" class="flex items-center gap-1">
+              <span class="w-2.5 h-2.5 rounded-full bg-slate-200"></span>
+              <span class="w-2.5 h-2.5 rounded-full bg-slate-200"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Letter Display Card -->
+      <div class="relative bg-white border-2 border-slate-200 rounded-2xl shadow-sm min-h-[280px] sm:min-h-[340px] flex flex-col items-center justify-center p-6 overflow-hidden">
+        
+        <!-- Feedback Flash Badge -->
+        <div id="feedback-badge" class="absolute top-4 transition-opacity duration-200 opacity-0 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider">
+          Correct
+        </div>
+
+        <!-- Target Optotype Letter -->
+        <div id="target-letter" class="optotype-font font-bold text-slate-950 transition-all duration-150 text-center">
+          E
+        </div>
+
+        <div class="absolute bottom-3 text-xs text-slate-400 font-medium">
+          Scale: <span id="current-acuity-tag" class="font-semibold text-slate-600">6/60 (20/200)</span>
+        </div>
+      </div>
+
+      <!-- Mobile-Friendly Touch Keypad & Instructions -->
+      <div class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm space-y-3">
+        <div class="flex justify-between items-center text-xs text-slate-500 font-medium px-1">
+          <span>Tap the letter matching what you see:</span>
+          <span class="hidden sm:inline text-slate-400">(Or press the key on your keyboard)</span>
+        </div>
+
+        <!-- 2-Row Letter Grid -->
+        <div id="keypad-container" class="grid grid-cols-5 gap-2 sm:gap-3">
+          <!-- Populated by JS -->
+        </div>
+      </div>
+
+      <!-- Bottom Abort Action -->
+      <div class="text-center pt-1">
+        <button onclick="endTest(true)" class="text-xs text-slate-400 hover:text-rose-600 font-medium underline underline-offset-4 transition">
+          I can't read this letter / End test early
+        </button>
+      </div>
+    </section>
+
+
+    <!-- SCREEN 3: RESULTS SCREEN -->
+    <section id="results-screen" class="hidden space-y-6">
+      <div class="bg-white border border-slate-200 rounded-2xl shadow-sm p-6 sm:p-8 space-y-6">
+        
+        <div class="text-center space-y-2">
+          <div class="inline-flex items-center justify-center w-14 h-14 rounded-full bg-sky-100 text-sky-600 mb-2">
+            <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+            </svg>
+          </div>
+          <h2 class="text-2xl sm:text-3xl font-extrabold text-slate-900">Screening Complete</h2>
+          <p id="result-eye-subtitle" class="text-slate-500 text-sm font-medium">Results for Right Eye (OD)</p>
+        </div>
+
+        <!-- Primary Acuity Score Box -->
+        <div class="bg-gradient-to-br from-sky-50 to-blue-50 border border-sky-200/80 rounded-2xl p-6 text-center space-y-1">
+          <span class="text-xs font-bold text-sky-600 uppercase tracking-widest">Approximate Visual Acuity</span>
+          <div id="result-score" class="text-4xl sm:text-5xl font-black text-slate-900 tracking-tight">
+            6/12
+          </div>
+          <div id="result-imperial" class="text-sm font-semibold text-sky-700">
+            Equivalent to 20/40 (Snellen)
+          </div>
+          <p id="result-interpretation" class="text-xs sm:text-sm text-slate-600 pt-2 max-w-md mx-auto leading-relaxed">
+            Standard visual acuity threshold required for driving in many jurisdictions.
+          </p>
+        </div>
+
+        <!-- Both Eyes Record (if both were tested) -->
+        <div id="history-box" class="hidden bg-slate-50 border border-slate-200 rounded-xl p-4">
+          <h4 class="text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">Session Summary</h4>
+          <div class="grid grid-cols-2 gap-3 text-center text-sm">
+            <div class="p-2.5 bg-white rounded-lg border border-slate-200">
+              <span class="text-xs text-slate-400 block font-medium">Right Eye (OD)</span>
+              <strong id="history-right" class="text-slate-800 text-base font-bold">-</strong>
+            </div>
+            <div class="p-2.5 bg-white rounded-lg border border-slate-200">
+              <span class="text-xs text-slate-400 block font-medium">Left Eye (OS)</span>
+              <strong id="history-left" class="text-slate-800 text-base font-bold">-</strong>
+            </div>
+          </div>
+        </div>
+
+        <!-- Clinical Recommendation Alert -->
+        <div class="bg-slate-50 border border-slate-200 rounded-xl p-4 sm:p-5 flex items-start gap-3.5">
+          <div class="w-8 h-8 rounded-lg bg-sky-100 text-sky-700 flex items-center justify-center flex-shrink-0 mt-0.5">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/>
+            </svg>
+          </div>
+          <div class="space-y-1">
+            <h4 class="text-sm font-bold text-slate-900">Next Steps & Recommendations</h4>
+            <p class="text-xs sm:text-sm text-slate-600 leading-relaxed">
+              Screening on a computer screen cannot calibrate for individual display pixel densities, contrast degradation, or astigmatism. We strongly recommend scheduling a comprehensive vision examination with an optometrist or ophthalmologist for an accurate clinical prescription.
+            </p>
+          </div>
+        </div>
+
+        <!-- Action Buttons -->
+        <div class="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
+          <button id="btn-other-eye" onclick="prepareOtherEye()" class="w-full sm:w-auto px-6 py-3 bg-sky-600 hover:bg-sky-700 active:bg-sky-800 text-white font-semibold rounded-xl text-sm shadow-md shadow-sky-600/20 transition flex items-center justify-center gap-2">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+            </svg>
+            <span id="other-eye-btn-text">Test the Other Eye</span>
+          </button>
+          
+          <button onclick="resetAll()" class="w-full sm:w-auto px-6 py-3 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 font-semibold rounded-xl text-sm transition">
+            Start Over
+          </button>
+        </div>
+
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Clean Footer -->
+  <footer class="bg-white border-t border-slate-200 py-4 text-center text-xs text-slate-400">
+    <div class="max-w-4xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
+      <span>Interactive Visual Acuity Simulator &copy; Basic Vision Screening</span>
+      <span class="text-[11px] text-slate-400">Calibrated for 2-meter standardized viewing distance</span>
+    </div>
+  </footer>
+
+  <!-- Application Logic -->
+  <script>
+    // Standard Snellen test levels (descending order)
+    const LEVELS = [
+      { snellen: "6/60", imperial: "20/200", fontRem: 8.5,  desc: "High impairment / Legally blind threshold in some jurisdictions." },
+      { snellen: "6/36", imperial: "20/120", fontRem: 6.2,  desc: "Significant reduction in visual clarity." },
+      { snellen: "6/24", imperial: "20/80",  fontRem: 4.6,  desc: "Moderate visual acuity loss." },
+      { snellen: "6/18", imperial: "20/60",  fontRem: 3.4,  desc: "Mild vision reduction; comfortably reads large print." },
+      { snellen: "6/12", imperial: "20/40",  fontRem: 2.3,  desc: "Standard visual acuity required for unrestricted driver licensing." },
+      { snellen: "6/9",  imperial: "20/30",  fontRem: 1.6,  desc: "Good visual acuity." },
+      { snellen: "6/7.5", imperial: "20/25", fontRem: 1.25, desc: "Very good visual acuity." },
+      { snellen: "6/6",  imperial: "20/20",  fontRem: 0.95, desc: "Normal standard visual acuity." }
+    ];
+
+    const LETTERS = ['C', 'D', 'E', 'F', 'L', 'O', 'P', 'T', 'Z'];
+
+    // State Variables
+    let currentEye = 'Right Eye';
+    let currentLevelIndex = 0;
+    let mistakesAtCurrentLevel = 0;
+    let currentTargetLetter = '';
+    let highestPassedLevel = null;
+    let eyeResults = {
+      'Right Eye': null,
+      'Left Eye': null
+    };
+
+    // Computer Vision & Distance State
+    let isCameraActive = false;
+    let faceMeshInstance = null;
+    let cameraInstance = null;
+    let smoothedDistanceCm = null;
+    let isCalibrated = false;
+    let holdDurationMs = 0;
+    const REQUIRED_HOLD_MS = 2000; // 2 consecutive seconds at 2m
+    let lastFrameTimestamp = performance.now();
+    let isTestActive = false;
+    let testPausedByDistance = false;
+    let allowBypassModal = false;
+
+    // DOM Elements
+    const welcomeScreen = document.getElementById('welcome-screen');
+    const testScreen = document.getElementById('test-screen');
+    const resultsScreen = document.getElementById('results-screen');
+    const targetLetterEl = document.getElementById('target-letter');
+    const levelIndicatorEl = document.getElementById('level-indicator');
+    const currentAcuityTag = document.getElementById('current-acuity-tag');
+    const currentEyeLabel = document.getElementById('current-eye-label');
+    const mistakeDotsContainer = document.getElementById('mistake-dots');
+    const feedbackBadge = document.getElementById('feedback-badge');
+    const keypadContainer = document.getElementById('keypad-container');
+    const btnStartTest = document.getElementById('btn-start-test');
+
+    // Camera & Calibration DOM Elements
+    const webcamFeed = document.getElementById('webcam-feed');
+    const cameraPlaceholder = document.getElementById('camera-placeholder');
+    const cameraLoading = document.getElementById('camera-loading');
+    const videoCenterIndicator = document.getElementById('video-center-indicator');
+    const centerTagDistance = document.getElementById('center-tag-distance');
+    const centerTagStatus = document.getElementById('center-tag-status');
+    const calibrationFeedbackTitle = document.getElementById('calibration-feedback-title');
+    const calibrationFeedbackDesc = document.getElementById('calibration-feedback-desc');
+    const calibrationGaugeCircle = document.getElementById('calibration-gauge-circle');
+    const holdTimerContainer = document.getElementById('hold-timer-container');
+    const holdSecondsText = document.getElementById('hold-seconds-text');
+    const cameraBtnText = document.getElementById('camera-btn-text');
+
+    // Floating PIP Elements
+    const floatingPipContainer = document.getElementById('floating-pip-container');
+    const pipVideoPreview = document.getElementById('pip-video-preview');
+    const pipDistanceVal = document.getElementById('pip-distance-val');
+    const pipGuidanceBadge = document.getElementById('pip-guidance-badge');
+    const pipStatusDot = document.getElementById('pip-status-dot');
+
+    // Pause Modal Elements
+    const testPauseOverlay = document.getElementById('test-pause-overlay');
+    const pauseMessage = document.getElementById('pause-message');
+    const pauseDistanceDisplay = document.getElementById('pause-distance-display');
+    const pauseBar = document.getElementById('pause-bar');
+
+    // Header Pill
+    const headerStatusPill = document.getElementById('header-status-pill');
+    const headerDot = document.getElementById('header-dot');
+    const headerDistanceText = document.getElementById('header-distance-text');
+
+    // Build Touch Keypad
+    function initKeypad() {
+      keypadContainer.innerHTML = '';
+      LETTERS.forEach(char => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = char;
+        btn.className = 'h-14 sm:h-16 text-xl sm:text-2xl font-bold bg-slate-50 hover:bg-sky-50 active:bg-sky-100 text-slate-800 hover:text-sky-700 border-2 border-slate-200 hover:border-sky-300 rounded-xl shadow-sm transition active:scale-95 flex items-center justify-center';
+        btn.onclick = () => handleAnswer(char);
+        keypadContainer.appendChild(btn);
+      });
+    }
+
+    // Eye Selection
+    function setEye(eye) {
+      currentEye = eye;
+      const rightBtn = document.getElementById('select-right-eye');
+      const leftBtn = document.getElementById('select-left-eye');
+
+      if (eye === 'Right Eye') {
+        rightBtn.className = 'px-5 py-2 text-sm font-semibold rounded-lg transition-all bg-white text-sky-700 shadow-sm';
+        leftBtn.className = 'px-5 py-2 text-sm font-semibold rounded-lg transition-all text-slate-600 hover:text-slate-900';
+      } else {
+        leftBtn.className = 'px-5 py-2 text-sm font-semibold rounded-lg transition-all bg-white text-sky-700 shadow-sm';
+        rightBtn.className = 'px-5 py-2 text-sm font-semibold rounded-lg transition-all text-slate-600 hover:text-slate-900';
+      }
+    }
+
+    // Toggle Camera Start / Stop
+    async function toggleCamera() {
+      if (isCameraActive) {
+        stopCamera();
+      } else {
+        await startCamera();
+      }
+    }
+
+    async function startCamera() {
+      cameraLoading.classList.remove('hidden');
+      cameraPlaceholder.classList.add('hidden');
+      cameraBtnText.textContent = "Connecting...";
+
+      try {
+        if (!faceMeshInstance) {
+          faceMeshInstance = new FaceMesh({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`
+          });
+
+          faceMeshInstance.setOptions({
+            maxNumFaces: 1,
+            refineLandmarks: true,
+            minDetectionConfidence: 0.5,
+            minTrackingConfidence: 0.5
+          });
+
+          faceMeshInstance.onResults(onFaceMeshResults);
+        }
+
+        cameraInstance = new Camera(webcamFeed, {
+          onFrame: async () => {
+            if (isCameraActive && faceMeshInstance) {
+              await faceMeshInstance.send({ image: webcamFeed });
+            }
+          },
+          width: 640,
+          height: 480
+        });
+
+        await cameraInstance.start();
+
+        // Stream video to PIP preview element as well
+        if (webcamFeed.srcObject) {
+          pipVideoPreview.srcObject = webcamFeed.srcObject;
+        }
+
+        isCameraActive = true;
+        cameraLoading.classList.add('hidden');
+        webcamFeed.classList.remove('hidden');
+        videoCenterIndicator.classList.remove('hidden');
+        cameraBtnText.textContent = "Disable Camera";
+
+      } catch (err) {
+        console.error("Camera access error:", err);
+        cameraLoading.classList.add('hidden');
+        cameraPlaceholder.classList.remove('hidden');
+        cameraBtnText.textContent = "Retry Camera";
+        alert("Unable to access camera. Please allow camera permissions in your browser or click 'calibrate manually'.");
+      }
+    }
+
+    function stopCamera() {
+      isCameraActive = false;
+      if (cameraInstance) {
+        try { cameraInstance.stop(); } catch(e){}
+      }
+      if (webcamFeed.srcObject) {
+        webcamFeed.srcObject.getTracks().forEach(track => track.stop());
+        webcamFeed.srcObject = null;
+      }
+      webcamFeed.classList.add('hidden');
+      videoCenterIndicator.classList.add('hidden');
+      cameraPlaceholder.classList.remove('hidden');
+      cameraBtnText.textContent = "Enable Camera";
+      floatingPipContainer.classList.add('hidden');
+      resetGauge();
+    }
+
+    // Face Landmark Processing & Distance Estimation
+    function onFaceMeshResults(results) {
+      const now = performance.now();
+      const deltaMs = now - lastFrameTimestamp;
+      lastFrameTimestamp = now;
+
+      if (!results.multiFaceLandmarks || results.multiFaceLandmarks.length === 0) {
+        handleNoFaceDetected();
+        return;
+      }
+
+      const landmarks = results.multiFaceLandmarks[0];
+
+      // Robust Distance Estimation:
+      // Standard human outer canthus distance (outer corners of eyes, landmarks 33 and 263) is approx 9.5 cm.
+      // Average Interpupillary Distance (pupil to pupil, landmarks 468 to 473) is approx 6.3 cm.
+      const w = 640;
+      const h = 480;
+
+      const pOuterR = landmarks[33];
+      const pOuterL = landmarks[263];
+      const dxOuter = (pOuterL.x - pOuterR.x) * w;
+      const dyOuter = (pOuterL.y - pOuterR.y) * h;
+      const outerDistPx = Math.sqrt(dxOuter * dxOuter + dyOuter * dyOuter);
+
+      let estimatedDistanceCm = 0;
+
+      if (landmarks[468] && landmarks[473]) {
+        // Iris distance
+        const pIrisR = landmarks[468];
+        const pIrisL = landmarks[473];
+        const dxIris = (pIrisL.x - pIrisR.x) * w;
+        const dyIris = (pIrisL.y - pIrisR.y) * h;
+        const irisDistPx = Math.sqrt(dxIris * dxIris + dyIris * dyIris);
+
+        // Focal length calibration constant for typical webcam (60-65 deg HFOV)
+        const focalLength = w * 0.92;
+        const distFromIris = (6.3 * focalLength) / (irisDistPx || 1);
+        const distFromOuter = (9.5 * focalLength) / (outerDistPx || 1);
+
+        // Weighted blend (outer corners are more stable at 200cm distance)
+        estimatedDistanceCm = (distFromOuter * 0.6) + (distFromIris * 0.4);
+      } else {
+        const focalLength = w * 0.92;
+        estimatedDistanceCm = (9.5 * focalLength) / (outerDistPx || 1);
+      }
+
+      // Clamp reasonable boundaries
+      estimatedDistanceCm = Math.max(30, Math.min(450, estimatedDistanceCm));
+
+      // Exponential Moving Average filter to smooth jitter
+      if (!smoothedDistanceCm) {
+        smoothedDistanceCm = estimatedDistanceCm;
+      } else {
+        smoothedDistanceCm = (smoothedDistanceCm * 0.75) + (estimatedDistanceCm * 0.25);
+      }
+
+      updateDistanceUI(Math.round(smoothedDistanceCm), deltaMs);
+    }
+
+    function handleNoFaceDetected() {
+      centerTagDistance.textContent = "-- cm";
+      centerTagStatus.textContent = "No Face Detected";
+      centerTagStatus.className = "mt-1 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider text-white shadow-md bg-slate-700";
+      calibrationFeedbackTitle.textContent = "Position your face in front of the camera";
+      calibrationFeedbackTitle.className = "text-sm font-extrabold text-slate-700";
+      calibrationFeedbackDesc.textContent = "Make sure your room has adequate lighting and look towards the screen.";
+      
+      resetGauge();
+
+      if (isTestActive && !allowBypassModal) {
+        showDistancePause(null, "No face detected in camera view. Please face the screen at 2 meters.");
+      }
+    }
+
+    // Dynamic Distance Guide & 2-Second Hold Logic
+    function updateDistanceUI(distCm, deltaMs) {
+      centerTagDistance.textContent = `${distCm} cm`;
+      pipDistanceVal.textContent = `${distCm} cm`;
+      headerDistanceText.textContent = `${distCm} cm (${(distCm / 100).toFixed(1)}m)`;
+
+      // Range evaluation:
+      // PERFECT: 180cm to 220cm (~200 cm)
+      // TOO CLOSE: < 170cm
+      // TOO FAR: > 230cm
+      if (distCm < 175) {
+        // TOO CLOSE
+        setGaugeState('TOO_CLOSE', distCm);
+        holdDurationMs = 0;
+        updateHoldGauge(0);
+
+        if (isTestActive && !allowBypassModal) {
+          showDistancePause(distCm, `Please step back. You are about ${distCm} cm away (Target: 200 cm).`);
+        }
+      } else if (distCm > 225) {
+        // TOO FAR
+        setGaugeState('TOO_FAR', distCm);
+        holdDurationMs = 0;
+        updateHoldGauge(0);
+
+        if (isTestActive && !allowBypassModal) {
+          showDistancePause(distCm, `Please step forward. You are about ${distCm} cm away (Target: 200 cm).`);
+        }
+      } else {
+        // PERFECT (175 - 225 cm)
+        setGaugeState('PERFECT', distCm);
+
+        if (!isCalibrated) {
+          holdDurationMs += deltaMs;
+          const ratio = Math.min(1, holdDurationMs / REQUIRED_HOLD_MS);
+          updateHoldGauge(ratio);
+
+          if (holdDurationMs >= REQUIRED_HOLD_MS) {
+            onCalibrationComplete();
+          }
+        }
+
+        if (isTestActive) {
+          hideDistancePause();
+        }
+      }
+    }
+
+    function setGaugeState(state, distCm) {
+      if (state === 'TOO_CLOSE') {
+        centerTagStatus.textContent = "TOO CLOSE";
+        centerTagStatus.className = "mt-1 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider text-white shadow-md bg-rose-600";
+        calibrationFeedbackTitle.textContent = "TOO CLOSE";
+        calibrationFeedbackTitle.className = "text-sm font-extrabold text-rose-600";
+        calibrationFeedbackDesc.textContent = `Please step back. You are about ${distCm} cm away.`;
+        calibrationGaugeCircle.style.stroke = "#f43f5e"; // rose-500
+
+        headerStatusPill.className = "flex items-center gap-1.5 px-3 py-1 bg-rose-50 text-rose-700 border border-rose-200 rounded-full text-xs font-semibold";
+        headerDot.className = "w-2 h-2 rounded-full bg-rose-500 animate-ping";
+
+        pipGuidanceBadge.textContent = "Step Back";
+        pipGuidanceBadge.className = "absolute bottom-1 inset-x-1 text-center py-0.5 rounded text-[10px] font-bold text-white bg-rose-600/90";
+        pipStatusDot.className = "w-2 h-2 rounded-full bg-rose-500 animate-pulse";
+      } else if (state === 'TOO_FAR') {
+        centerTagStatus.textContent = "TOO FAR";
+        centerTagStatus.className = "mt-1 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider text-white shadow-md bg-amber-500";
+        calibrationFeedbackTitle.textContent = "TOO FAR";
+        calibrationFeedbackTitle.className = "text-sm font-extrabold text-amber-600";
+        calibrationFeedbackDesc.textContent = `Please step forward. You are about ${distCm} cm away.`;
+        calibrationGaugeCircle.style.stroke = "#f59e0b"; // amber-500
+
+        headerStatusPill.className = "flex items-center gap-1.5 px-3 py-1 bg-amber-50 text-amber-700 border border-amber-200 rounded-full text-xs font-semibold";
+        headerDot.className = "w-2 h-2 rounded-full bg-amber-500";
+
+        pipGuidanceBadge.textContent = "Step Forward";
+        pipGuidanceBadge.className = "absolute bottom-1 inset-x-1 text-center py-0.5 rounded text-[10px] font-bold text-white bg-amber-500/90";
+        pipStatusDot.className = "w-2 h-2 rounded-full bg-amber-500";
+      } else {
+        centerTagStatus.textContent = "PERFECT (2 METERS)";
+        centerTagStatus.className = "mt-1 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider text-white shadow-md bg-emerald-600";
+        calibrationFeedbackTitle.textContent = isCalibrated ? "Calibrated: 2.0 Meters Verified!" : "PERFECT (2 Meters)";
+        calibrationFeedbackTitle.className = "text-sm font-extrabold text-emerald-600";
+        calibrationFeedbackDesc.textContent = isCalibrated ? "Ready! Click Start Test or wait to begin." : "Perfect! Maintain this position.";
+        calibrationGaugeCircle.style.stroke = "#10b981"; // emerald-500
+
+        headerStatusPill.className = "flex items-center gap-1.5 px-3 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full text-xs font-semibold";
+        headerDot.className = "w-2 h-2 rounded-full bg-emerald-500";
+
+        pipGuidanceBadge.textContent = "2.0m Aligned";
+        pipGuidanceBadge.className = "absolute bottom-1 inset-x-1 text-center py-0.5 rounded text-[10px] font-bold text-white bg-emerald-600/90";
+        pipStatusDot.className = "w-2 h-2 rounded-full bg-emerald-500";
+      }
+    }
+
+    function updateHoldGauge(ratio) {
+      // Circumference = 2 * PI * 46 ≈ 289
+      const circumference = 289;
+      const offset = circumference - (ratio * circumference);
+      calibrationGaugeCircle.style.strokeDashoffset = offset;
+
+      if (ratio > 0) {
+        holdTimerContainer.classList.remove('hidden');
+        holdSecondsText.textContent = `${(ratio * 2).toFixed(1)}s / 2.0s`;
+      } else {
+        holdTimerContainer.classList.add('hidden');
+      }
+    }
+
+    function resetGauge() {
+      holdDurationMs = 0;
+      updateHoldGauge(0);
+      calibrationGaugeCircle.style.strokeDashoffset = 289;
+    }
+
+    function onCalibrationComplete() {
+      if (isCalibrated) return;
+      isCalibrated = true;
+
+      // Unlock Start Test Button
+      btnStartTest.disabled = false;
+      btnStartTest.className = "w-full sm:w-auto px-10 py-3.5 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white font-bold text-base rounded-xl shadow-lg shadow-emerald-600/25 transition transform active:scale-95 animate-bounce";
+      btnStartTest.textContent = "Start Test Now (2m Verified)";
+
+      holdTimerContainer.innerHTML = `
+        <div class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-extrabold border border-emerald-300 shadow-sm">
+          <svg class="w-4 h-4 text-emerald-600" fill="currentColor" viewBox="0 0 20 20">
+            <path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/>
+          </svg>
+          Distance Verified: 2 Meters
+        </div>
+      `;
+    }
+
+    // Manual Calibration Skip
+    function skipCalibration() {
+      isCalibrated = true;
+      btnStartTest.disabled = false;
+      btnStartTest.className = "w-full sm:w-auto px-10 py-3.5 bg-sky-600 hover:bg-sky-700 active:bg-sky-800 text-white font-bold text-base rounded-xl shadow-lg shadow-sky-600/25 transition transform active:scale-95";
+      btnStartTest.textContent = "Start Test (Manual 2m Mode)";
+      calibrationFeedbackTitle.textContent = "Manual Calibration Confirmed";
+      calibrationFeedbackDesc.textContent = "Please ensure you have physically measured 2 meters from your screen.";
+    }
+
+    // Pause Modal Controls during Test
+    function showDistancePause(distCm, message) {
+      if (testPausedByDistance) return;
+      testPausedByDistance = true;
+      testPauseOverlay.classList.remove('hidden');
+
+      pauseMessage.textContent = message;
+      pauseDistanceDisplay.textContent = distCm ? `${distCm} cm` : "Not Detected";
+
+      if (distCm) {
+        // Percentage relative to 200cm target (scale 100cm to 300cm)
+        const pct = Math.max(10, Math.min(100, (distCm / 300) * 100));
+        pauseBar.style.width = `${pct}%`;
+        pauseBar.className = distCm < 175 ? "h-full bg-rose-500" : (distCm > 225 ? "h-full bg-amber-500" : "h-full bg-emerald-500");
+      }
+    }
+
+    function hideDistancePause() {
+      if (!testPausedByDistance) return;
+      testPausedByDistance = false;
+      testPauseOverlay.classList.add('hidden');
+    }
+
+    function bypassPauseModal() {
+      allowBypassModal = true;
+      hideDistancePause();
+    }
+
+    // Start / Restart Test
+    function startTest() {
+      isTestActive = true;
+      currentLevelIndex = 0;
+      mistakesAtCurrentLevel = 0;
+      highestPassedLevel = null;
+
+      currentEyeLabel.textContent = `Testing: ${currentEye}`;
+      welcomeScreen.classList.add('hidden');
+      resultsScreen.classList.add('hidden');
+      testScreen.classList.remove('hidden');
+
+      // Show floating PIP monitor if camera is active
+      if (isCameraActive) {
+        floatingPipContainer.classList.remove('hidden');
+      }
+
+      renderLevel();
+    }
+
+    // Render Current Optotype Level
+    function renderLevel() {
+      const level = LEVELS[currentLevelIndex];
+      levelIndicatorEl.textContent = `${currentLevelIndex + 1} / ${LEVELS.length}`;
+      currentAcuityTag.textContent = `${level.snellen} (${level.imperial})`;
+
+      // Pick a random letter that is different from previous
+      let newChar;
+      do {
+        newChar = LETTERS[Math.floor(Math.random() * LETTERS.length)];
+      } while (newChar === currentTargetLetter && LETTERS.length > 1);
+
+      currentTargetLetter = newChar;
+      targetLetterEl.textContent = currentTargetLetter;
+      targetLetterEl.style.fontSize = `${level.fontRem}rem`;
+
+      updateMistakeDots();
+    }
+
+    function updateMistakeDots() {
+      mistakeDotsContainer.innerHTML = '';
+      for (let i = 0; i < 2; i++) {
+        const dot = document.createElement('span');
+        dot.className = `w-2.5 h-2.5 rounded-full transition-colors ${
+          i < mistakesAtCurrentLevel ? 'bg-rose-500' : 'bg-slate-200'
+        }`;
+        mistakeDotsContainer.appendChild(dot);
+      }
+    }
+
+    // Handle user input
+    function handleAnswer(selectedChar) {
+      if (testScreen.classList.contains('hidden')) return;
+      if (testPausedByDistance && !allowBypassModal) return;
+
+      const isCorrect = selectedChar.toUpperCase() === currentTargetLetter;
+
+      if (isCorrect) {
+        showFeedback(true);
+        highestPassedLevel = LEVELS[currentLevelIndex];
+        mistakesAtCurrentLevel = 0;
+
+        if (currentLevelIndex < LEVELS.length - 1) {
+          currentLevelIndex++;
+          renderLevel();
+        } else {
+          endTest();
+        }
+      } else {
+        mistakesAtCurrentLevel++;
+        showFeedback(false);
+        updateMistakeDots();
+
+        if (mistakesAtCurrentLevel >= 2) {
+          endTest();
+        } else {
+          renderLevel();
+        }
+      }
+    }
+
+    // Visual Feedback Banner
+    function showFeedback(correct) {
+      feedbackBadge.textContent = correct ? 'Correct' : 'Miss';
+      feedbackBadge.className = `absolute top-4 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider transition-opacity duration-200 ${
+        correct 
+          ? 'bg-emerald-100 text-emerald-700 opacity-100' 
+          : 'bg-rose-100 text-rose-700 opacity-100'
+      }`;
+
+      setTimeout(() => {
+        feedbackBadge.classList.replace('opacity-100', 'opacity-0');
+      }, 500);
+    }
+
+    // End of Test & Results Calculation
+    function endTest(abortedEarly = false) {
+      isTestActive = false;
+      floatingPipContainer.classList.add('hidden');
+      testPauseOverlay.classList.add('hidden');
+
+      testScreen.classList.add('hidden');
+      resultsScreen.classList.remove('hidden');
+
+      const resultScore = document.getElementById('result-score');
+      const resultImperial = document.getElementById('result-imperial');
+      const resultInterpretation = document.getElementById('result-interpretation');
+      const resultEyeSubtitle = document.getElementById('result-eye-subtitle');
+      const otherEyeBtnText = document.getElementById('other-eye-btn-text');
+
+      resultEyeSubtitle.textContent = `Results for ${currentEye}`;
+
+      if (highestPassedLevel) {
+        resultScore.textContent = highestPassedLevel.snellen;
+        resultImperial.textContent = `Equivalent to ${highestPassedLevel.imperial} (Snellen)`;
+        resultInterpretation.textContent = highestPassedLevel.desc;
+        eyeResults[currentEye] = highestPassedLevel.snellen;
+      } else {
+        resultScore.textContent = '< 6/60';
+        resultImperial.textContent = 'Less than 20/200';
+        resultInterpretation.textContent = 'Unable to reliably resolve the largest optical chart level at 2 meters.';
+        eyeResults[currentEye] = '< 6/60';
+      }
+
+      const historyBox = document.getElementById('history-box');
+      if (eyeResults['Right Eye'] || eyeResults['Left Eye']) {
+        historyBox.classList.remove('hidden');
+        document.getElementById('history-right').textContent = eyeResults['Right Eye'] || 'Not tested';
+        document.getElementById('history-left').textContent = eyeResults['Left Eye'] || 'Not tested';
+      }
+
+      const otherEye = currentEye === 'Right Eye' ? 'Left Eye' : 'Right Eye';
+      otherEyeBtnText.textContent = `Test the Other Eye (${otherEye})`;
+    }
+
+    function prepareOtherEye() {
+      const otherEye = currentEye === 'Right Eye' ? 'Left Eye' : 'Right Eye';
+      setEye(otherEye);
+      startTest();
+    }
+
+    function resetAll() {
+      isTestActive = false;
+      floatingPipContainer.classList.add('hidden');
+      testPauseOverlay.classList.add('hidden');
+      eyeResults = { 'Right Eye': null, 'Left Eye': null };
+      setEye('Right Eye');
+      resultsScreen.classList.add('hidden');
+      testScreen.classList.add('hidden');
+      welcomeScreen.classList.remove('hidden');
+    }
+
+    // Keyboard support: Press letter keys to submit answer
+    window.addEventListener('keydown', (e) => {
+      const key = e.key.toUpperCase();
+      if (LETTERS.includes(key)) {
+        handleAnswer(key);
+      }
+    });
+
+    // Initialize on load
+    initKeypad();
+  </script>
+</body>
+</html>
